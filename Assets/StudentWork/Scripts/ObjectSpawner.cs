@@ -16,11 +16,13 @@ public class ObjectSpawner : MonoBehaviour
 {
     [Header("Prefabs")]
 
-    // Prefab with ThrownObject set to Good (flower / vegetable).
-    public ThrownObject goodPrefab;
+    // Prefabs with ThrownObject set to Good (onion, potato, bell pepper, etc.).
+    // One is picked at random for each good throw.
+    public List<ThrownObject> goodPrefabs = new List<ThrownObject>();
 
-    // Prefab with ThrownObject set to Bad (garlic).
-    public ThrownObject badPrefab;
+    // Prefabs with ThrownObject set to Bad (garlic).
+    // One is picked at random for each garlic throw.
+    public List<ThrownObject> badPrefabs = new List<ThrownObject>();
 
     [Header("Target")]
 
@@ -30,8 +32,13 @@ public class ObjectSpawner : MonoBehaviour
     [Header("Spawn Points (from Level Design)")]
 
     // Drag Jake's spawn point Transforms here once the level is built.
+    // Audience members (skeletons) can be dragged in directly as spawn points.
     // Leave empty to use the temporary ring below.
     public List<Transform> spawnPoints = new List<Transform>();
+
+    // Height added to each assigned spawn point, so objects leave from an audience
+    // member's hands instead of their feet. Does not affect the temporary ring.
+    public float spawnHeightOffset = 1.5f;
 
     [Header("Temporary Ring (used only if Spawn Points is empty)")]
 
@@ -113,6 +120,9 @@ public class ObjectSpawner : MonoBehaviour
     // How many garlic have spawned in a row.
     private int garlicStreak;
 
+    // Prevents the missing-setup warning from repeating every frame.
+    private bool hasWarnedAboutSetup;
+
     // Builds the spawn point list and records the starting round length.
     void Start()
     {
@@ -139,7 +149,7 @@ public class ObjectSpawner : MonoBehaviour
             return;
         }
 
-        if (goodPrefab == null || badPrefab == null || playerTarget == null)
+        if (!IsSetUpCorrectly())
         {
             return;
         }
@@ -238,10 +248,17 @@ public class ObjectSpawner : MonoBehaviour
         bool spawnGarlic = Random.value < garlicChance && garlicStreak < maxGarlicInARow;
         garlicStreak = spawnGarlic ? garlicStreak + 1 : 0;
 
-        ThrownObject prefab = spawnGarlic ? badPrefab : goodPrefab;
-        Transform spawnPoint = activeSpawnPoints[GetSpawnIndex()];
+        ThrownObject prefab = PickRandom(spawnGarlic ? badPrefabs : goodPrefabs);
 
-        ThrownObject thrown = Instantiate(prefab, spawnPoint.position, Random.rotation, spawnedObjectsParent);
+        if (prefab == null)
+        {
+            return;
+        }
+
+        Transform spawnPoint = activeSpawnPoints[GetSpawnIndex()];
+        Vector3 spawnPosition = spawnPoint.position + Vector3.up * GetHeightOffset(spawnPoint);
+
+        ThrownObject thrown = Instantiate(prefab, spawnPosition, Random.rotation, spawnedObjectsParent);
 
         // These are set before the object's Start runs, so its throw uses them.
         float speedMultiplier = Mathf.Lerp(1f, speedMultiplierAtEnd, GetRoundProgress());
@@ -251,6 +268,59 @@ public class ObjectSpawner : MonoBehaviour
         thrown.arcHeight = Random.Range(minArcHeight, maxArcHeight);
 
         activeObjects.Add(thrown);
+    }
+
+    /// <summary>
+    /// Checks that the prefab lists and Player Target are filled in.
+    /// Prints one warning listing anything missing, so empty slots are easy to spot.
+    /// </summary>
+    private bool IsSetUpCorrectly()
+    {
+        bool missingGood = goodPrefabs.Count == 0 || goodPrefabs.Contains(null);
+        bool missingBad = badPrefabs.Count == 0 || badPrefabs.Contains(null);
+        bool missingTarget = playerTarget == null;
+
+        if (!missingGood && !missingBad && !missingTarget)
+        {
+            return true;
+        }
+
+        if (!hasWarnedAboutSetup)
+        {
+            hasWarnedAboutSetup = true;
+
+            string problems = "";
+
+            if (missingGood) problems += " Good Prefabs is empty or has an empty slot.";
+            if (missingBad) problems += " Bad Prefabs is empty or has an empty slot.";
+            if (missingTarget) problems += " Player Target is not assigned.";
+
+            Debug.LogWarning("ObjectSpawner is not spawning:" + problems, this);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns a random prefab from a list, or null if the list is empty.
+    /// </summary>
+    private ThrownObject PickRandom(List<ThrownObject> prefabs)
+    {
+        if (prefabs.Count == 0)
+        {
+            return null;
+        }
+
+        return prefabs[Random.Range(0, prefabs.Count)];
+    }
+
+    /// <summary>
+    /// Returns the height offset for a spawn point.
+    /// Assigned points (audience members) get the offset; temporary ring points do not.
+    /// </summary>
+    private float GetHeightOffset(Transform spawnPoint)
+    {
+        return spawnPoints.Contains(spawnPoint) ? spawnHeightOffset : 0f;
     }
 
     /// <summary>
@@ -311,8 +381,10 @@ public class ObjectSpawner : MonoBehaviour
             {
                 if (point != null)
                 {
-                    Gizmos.DrawWireSphere(point.position, 0.3f);
-                    Gizmos.DrawLine(point.position, center);
+                    Vector3 position = point.position + Vector3.up * GetHeightOffset(point);
+
+                    Gizmos.DrawWireSphere(position, 0.3f);
+                    Gizmos.DrawLine(position, center);
                 }
             }
 
@@ -326,8 +398,11 @@ public class ObjectSpawner : MonoBehaviour
             if (point != null)
             {
                 hasAssignedPoints = true;
-                Gizmos.DrawWireSphere(point.position, 0.3f);
-                Gizmos.DrawLine(point.position, center);
+
+                Vector3 position = point.position + Vector3.up * spawnHeightOffset;
+
+                Gizmos.DrawWireSphere(position, 0.3f);
+                Gizmos.DrawLine(position, center);
             }
         }
 
