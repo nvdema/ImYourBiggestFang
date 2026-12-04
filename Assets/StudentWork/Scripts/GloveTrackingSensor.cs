@@ -1,11 +1,13 @@
 using UnityEngine;
 
 /// <summary>
-/// Reads whether the glove's IR LEDs are currently visible to OptiTrack.
+/// Reports whether the glove's catch button is held, and whether OptiTrack sees the glove.
 ///
-/// On the Team Kiwi glove, pressing the arcade button turns the IR LEDs on.
-/// When the LEDs are on, Motive can see the rigid body and reports it as tracked.
-/// That means "glove is tracked" = "button is held" = "catching is active".
+/// The glove's IR LEDs are always on, so Motive always tracks the glove (hand position).
+/// The catch button is wired to an Arduino, which sends its state through GloveButtonSerial.
+/// That means "button is held" = "catching is active", the same as SPACE in keyboard mode.
+///
+/// If no GloveButtonSerial is found, the glove's tracked state is used for catching instead.
 ///
 /// This script does not move anything or change score.
 /// It only reports the glove's lit/unlit state so other Team Kiwi scripts
@@ -26,6 +28,11 @@ public class GloveTrackingSensor : MonoBehaviour
     // so the ID only has to be set in one place.
     public OptitrackRigidBody gloveRigidBody;
 
+    [Header("Button Input")]
+
+    // The Arduino button reader. If empty, one on this same object is used.
+    public GloveButtonSerial buttonSerial;
+
     [Header("Settings")]
 
     // How long (in seconds) the glove stays "lit" after tracking drops.
@@ -39,16 +46,24 @@ public class GloveTrackingSensor : MonoBehaviour
     // The final lit state other scripts read, including the grace time.
     private bool isLit;
 
-    // The raw tracked state from OptiTrack this frame, without grace time.
+    // True when OptiTrack sees the glove this frame.
     private bool trackedThisFrame;
 
-    // The last time OptiTrack reported the glove as tracked.
+    // True when the button is held this frame, without grace time.
+    private bool buttonThisFrame;
+
+    // The last time the button was reported as held.
     private float lastSeenTime = -999f;
 
     // Stores this sensor as the shared instance.
     void Awake()
     {
         instance = this;
+
+        if (buttonSerial == null)
+        {
+            buttonSerial = GetComponent<GloveButtonSerial>();
+        }
     }
 
     // Updates the lit state once per frame, before other scripts read it.
@@ -56,16 +71,25 @@ public class GloveTrackingSensor : MonoBehaviour
     {
         trackedThisFrame = ReadTrackedState();
 
-        if (trackedThisFrame)
+        if (buttonSerial != null)
+        {
+            buttonThisFrame = buttonSerial.IsPressed();
+        }
+        else
+        {
+            buttonThisFrame = trackedThisFrame;
+        }
+
+        if (buttonThisFrame)
         {
             lastSeenTime = Time.time;
         }
 
-        bool newLitState = trackedThisFrame || (Time.time - lastSeenTime) <= releaseGraceTime;
+        bool newLitState = buttonThisFrame || (Time.time - lastSeenTime) <= releaseGraceTime;
 
         if (showDebugLogs && newLitState != isLit)
         {
-            Debug.Log(newLitState ? "Glove LEDs ON (catching)" : "Glove LEDs OFF");
+            Debug.Log(newLitState ? "Glove button PRESSED (catching)" : "Glove button RELEASED");
         }
 
         isLit = newLitState;
@@ -90,7 +114,7 @@ public class GloveTrackingSensor : MonoBehaviour
     }
 
     /// <summary>
-    /// Returns true while the glove's LEDs are on (button held), including the grace time.
+    /// Returns true while the glove button is held, including the grace time.
     /// Use this for catching.
     /// </summary>
     public bool IsGloveLit()
